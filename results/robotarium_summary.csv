@@ -1,0 +1,4 @@
+policy,wall_viol_steps,min_clear,min_inter,n_sw,sw_times,t_clear,max_abs_x,max_abs_y,sim_errors
+adaptive,0,0.073,0.157,2,"[16.34, 75.8]",76.692,1.5,0.41,{}
+spread,515,-0.264,0.2,0,[],65.175,1.5,0.41,{}
+line,0,0.145,0.17,0,[],64.053,1.44,0.0,{}
