@@ -1,61 +1,120 @@
-# Squeeze-Through Explorer
+# Squeeze-Through Explorer: Hysteresis-Switched Formation Control for Multi-Robot Corridor Exploration
 
-**Hysteresis-switched formation reconfiguration for a multi-robot team passing a constriction.**
-Final project, MAE 598 Multi-Robot Systems (Arizona State University, Fall 2026).
-Behavior: *acting as a single structure*. Application: *discovery* (exploring a corridor or tunnel).
+A team of 5 robots explores a corridor in a **spread** formation for wide sensing, switches to a **single-file line** before a narrow gap, squeezes through, and **spreads out again** once the last robot is clear. The switch uses only a noisy look-ahead width measurement and a hysteresis rule. The report proves bounded error, no chattering and noise-independent switching, and the behavior is validated in the Robotarium simulator.
 
-A team of N = 5 robots explores a corridor. In open sections it travels **spread out** (wide sensing coverage).
-Where the corridor narrows below the width of the spread formation, the team switches to a **single-file line**,
-passes through, then spreads out again. The switch is driven by a hysteresis rule on a noisy look-ahead
-measurement of the corridor width, on top of a consensus-based formation controller.
+**Stack:** Python · NumPy · SciPy · Matplotlib · [Robotarium Python simulator](https://github.com/robotarium/robotarium_python_simulator) (GRITSBot unicycles, control barrier certificates) · consensus formation control · Monte Carlo stress tests · MAE 598 Multi-Robot Systems, Arizona State University
 
-![Control architecture](results/fig_architecture.png)
+<p align="center">
+<img src="media/robotarium_3d_adaptive.gif" alt="Adaptive team: spread, line through the gap, spread again" width="100%">
+</p>
+
+*Adaptive team in the Robotarium (3D replay, 6× speed): spread → line at the gap → spread again. Zero wall violations. Right panels: live formation error, swept width with the switching thresholds, wall clearance.*
+
+<p align="center">
+<img src="media/robotarium_3d_spread.gif" alt="Baseline: fixed spread formation hits the walls" width="100%">
+</p>
+
+*Baseline, same scenario with a fixed spread formation: the team hits the walls.*
+
+Full-quality videos: [adaptive](https://github.com/user-attachments/assets/a82b5b9d-4e20-4cfc-9ab6-60d96d3a629a) · [spread baseline](https://github.com/user-attachments/assets/577ac154-780a-4f6b-8a5f-80717b29adbc) · more recordings in [`videos/`](videos/)
+
+---
+
+## Why this problem
+
+Robot teams that explore tunnels, collapsed buildings, pipes or caves face a trade-off. **Spread out**, and the team senses a wide strip: good coverage. **Stay compact**, and the team fits through narrow gaps: good safety. No fixed formation does both. The team has to change shape on its own, and it has to do so with a noisy sensor and no map.
+
+## System architecture
+
+Click the diagram to pan and zoom (GitHub renders it live).
+
+```mermaid
+flowchart LR
+    subgraph ENV["Environment"]
+        W["Corridor<br/>width w(x), constriction"]
+    end
+    subgraph SUP["Supervisor (hysteresis)"]
+        M["Swept-window width<br/>ŵ = min w over team span + look-ahead<br/>(noisy)"]
+        H{"ŵ &lt; θ_dn → LINE<br/>ŵ &gt; θ_up → SPREAD"}
+    end
+    subgraph CTL["Formation controller"]
+        F["Mode offsets<br/>S: lateral spacing s<br/>L: along-corridor spacing d"]
+        C["Consensus law on path graph<br/>+ v_ref + centerline anchor k_c"]
+    end
+    subgraph RB["Robotarium layer"]
+        U["Single-integrator → unicycle<br/>(near-identity diffeo)"]
+        B["Barrier certificates<br/>safety radius 0.15 m"]
+    end
+    T["Team state<br/>x₁ … x₅"]
+
+    W -- "noisy sense" --> M
+    M --> H
+    H -- "mode S / L" --> F
+    F --> C
+    C -- "u" --> U
+    U --> B
+    B -- "motion" --> T
+    T -- "positions" --> M
+    T -- "neighbors" --> C
+```
+
+## The two modes
+
+| Mode | Shape | Good for |
+|---|---|---|
+| **S** (spread) | robots side by side across the corridor, lateral spacing `s` | wide sensing coverage |
+| **L** (line) | single file along the corridor, spacing `d` | passing a narrow gap |
+
+The width measurement ŵ is the **narrowest width over a swept window that covers the whole team**. So the line mode stays on until the **last** robot has cleared the gap, not just the first. The hysteresis band between θ_dn and θ_up stops the mode from chattering when the noisy measurement hovers near a threshold. A small **centerline anchor** `k_c` removes the sideways drift of the team centroid that pure consensus allows under noise.
 
 ## Results
 
-| Policy | Python sim: wall-violation steps | Swept width (open section) | Robotarium sim: wall-violation steps | Min wall clearance (Robotarium) |
+Same scenario, three policies. "Violation steps" counts time steps with a robot inside a wall. "Swept width" is the corridor width the team sensed in the open section.
+
+| Policy | Python sim: violation steps | Swept width | Robotarium: violation steps | Robotarium: min wall clearance |
 |---|---|---|---|---|
 | **Adaptive (this work)** | **0** | **4.4 m** | **0** | **+0.073 m** |
 | Fixed spread | 439 | 4.4 m | 515 | −0.264 m |
 | Fixed line | 0 | 0.4 m | 0 | +0.145 m |
 
-The adaptive team is the only policy that is both safe (no wall violations) and sweeps the full corridor width.
+**Only the adaptive team is both safe and sweeps the full corridor width.** Fixed spread covers the same width but crashes. Fixed line is safe but covers one robot width.
+
+- **Python simulation, adaptive:** 0 violations, min clearance 0.45 m, exactly 2 switches, min dwell time 21.58 s.
+- **Robotarium, adaptive:** switches at 16.3 s (S → L) and 75.8 s (L → S). Min robot-robot distance 0.157 m, above the 0.15 m safety radius.
 
 ![Results summary](results/fig_results_summary.png)
 
 ![3D snapshots of the Robotarium runs](results/fig_3d_snapshots.png)
 
-Videos (in `videos/`): `robotarium_3d_adaptive.mp4`, `robotarium_3d_spread.mp4` (3D renders with live property panels),
-`robotarium_sim_window_adaptive.mp4`, `robotarium_sim_window_spread.mp4` (recordings of the Robotarium simulator window).
+## What was proved
 
-## What is in the project
+On the ideal model (single integrators, path graph, noisy width sensor):
 
-- **Model:** consensus formation control on a path graph, two virtual-structure modes (spread / line), noisy swept-window width sensor, hysteresis switching.
-- **Analysis (proved in the report):**
-  1. Exponential convergence to the formation in each mode, at rate k·λ₂.
-  2. A closed-form bound on the formation-error jump at a mode switch.
-  3. Noise-independent switching times, exactly two switches, and a dwell-time lower bound (no chattering).
-  4. A lateral-error estimate at the constriction entrance, giving design rules for the hysteresis margin, look-ahead distance and minimum passable gap.
-- **Controller design:** closed-form design rules plus an optional centerline anchor that fixes sideways drift under disturbance.
-- **Validation:** Python simulation with baselines, parameter sweeps (gap width, hysteresis, look-ahead, team size, seeds), Monte Carlo stress tests (process noise, delay, random gap and constriction position), and a port to the official **Robotarium 2D simulator** (unicycle robots, barrier certificates).
+1. **Exponential convergence** to the formation in each mode at rate k·λ₂, with λ₂ = 2(1 − cos(π/N)).
+2. **Bounded switching jump:** the formation error jumps by at most D = √((s² + d²)·N(N² − 1)/12). D = 4.05 (Python scenario), 0.83 (Robotarium scenario).
+3. **Noise-independent switching:** under margin conditions on the hysteresis, switching times do not depend on the sensor noise. Exactly two switches occur, with a closed-form lower bound on dwell time.
+4. **Lateral-error estimate** at the constriction entrance, giving the design rule
 
-The simulations use the same ideal single-integrator model as the analysis. The Robotarium run is a validation on a rescaled
-scenario (`skip_initialization=True`, virtual walls that are measured but not enforced), not a proof for unicycles. No hardware experiments.
+   **R_s ≥ 3·v_ref / (k·λ₂) + (N − 1)·d / 2**
 
-## Code layout
+   Look far enough ahead for the team to finish converging into the line before the gap.
 
-| File | Purpose |
-|---|---|
-| `code/squeeze_core.py` | model, controller, metrics (Python simulation) |
-| `code/sweeps.py` | parameter sweeps and figures |
-| `code/squeeze_stress.py` | Monte Carlo stress tests |
-| `code/robotarium_port.py` | port to the Robotarium simulator |
-| `code/robotarium_live.py` | live Robotarium simulator window with the corridor walls |
-| `code/render3d_live.py` | live 3D window (rotate with the mouse) |
-| `code/render3d_v2.py` | render the 3D videos (needs ffmpeg) |
-| `code/robotarium_report.py`, `make_fig*.py` | figures and tables |
+<details>
+<summary><b>How it was validated</b> (click to open)</summary>
 
-## Run
+- **Python simulation** with both baselines and sweeps over gap width, hysteresis margin, look-ahead, team size and noise seeds. The sweeps agree with the design rules.
+- **Robotarium 2D simulator** (v2.1.0): unicycle robots, control barrier certificates, rescaled scenario.
+- **Monte Carlo stress tests:** process noise, measurement delay, random gap width and constriction position. Pure consensus lets the centroid drift sideways. The centerline anchor plus a delay-aware look-ahead restores safe passage.
+- **3D views** are matplotlib replays of the Robotarium trajectories, for visualization only.
+
+**Honest limits:** simulations use the same ideal model as the analysis; proofs are for single integrators, not unicycles; Robotarium walls are measured, not enforced, and `skip_initialization=True`; the simulator is 2D; no hardware experiments.
+
+![Robotarium run, snapshots](results/fig_robotarium_strip.png)
+![Monte Carlo stress test](results/fig_montecarlo.png)
+
+</details>
+
+## Run it
 
 ```bash
 pip install -r requirements.txt
@@ -66,17 +125,29 @@ python squeeze_core.py              # core simulation, prints metrics
 python sweeps.py                    # parameter sweeps
 python squeeze_stress.py            # Monte Carlo stress tests (4-8 min)
 python robotarium_live.py           # live Robotarium window (also: spread | line)
-python render3d_live.py adaptive    # live 3D window (also: spread)
+python render3d_live.py adaptive    # live 3D window, rotate with mouse (also: spread)
 ```
 
-## Credits and AI disclosure
+## Project layout
 
-Course team project by Harish Anand and Vishal Sasikumar. Implementation, analysis and report: Harish Anand.
-Built with the [Robotarium Python simulator](https://github.com/robotarium/robotarium_python_simulator).
+| Path | What it is |
+|---|---|
+| `code/squeeze_core.py` | model, controller, supervisor, metrics |
+| `code/sweeps.py` | parameter sweeps and figures |
+| `code/squeeze_stress.py` | Monte Carlo stress tests |
+| `code/robotarium_port.py` | port to the Robotarium simulator |
+| `code/robotarium_live.py` | live Robotarium window with corridor walls |
+| `code/render3d_live.py`, `render3d_v2.py` | live 3D window and 3D video rendering |
+| `media/` | looping GIFs used in this README |
+| `results/` | figures, CSV tables, stress-test data |
+| `videos/` | simulation recordings and 3D renders |
 
-AI use: Claude (Anthropic) was used to write the code, draft the proofs and report text, and generate figures;
-Gemini (Google) was used to review prose. The author ran the code and reviewed the results.
+## Future work
 
-## License
+Several constrictions and general width profiles · communication delay and dropouts · fully distributed width estimate · proof of inter-robot collision avoidance · unicycle dynamics in the analysis · hardware tests.
 
-MIT, see `LICENSE`.
+## Authors
+
+Harish Anand, MS Robotics and Automation, Arizona State University.
+
+Vishal Sasikumar, MS Robotics & Autonomous Systems (AI Track), Arizona State University.
