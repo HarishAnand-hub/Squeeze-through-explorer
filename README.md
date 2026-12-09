@@ -24,39 +24,56 @@ Full-quality videos: [adaptive](https://github.com/user-attachments/assets/a82b5
 
 Robot teams that explore tunnels, collapsed buildings, pipes or caves face a trade-off. **Spread out**, and the team senses a wide strip: good coverage. **Stay compact**, and the team fits through narrow gaps: good safety. No fixed formation does both. The team has to change shape on its own, and it has to do so with a noisy sensor and no map.
 
-## System architecture
+## How the control loop works
 
-Click the diagram to pan and zoom (GitHub renders it live).
+Top to bottom, then the loop repeats. Click the diagram to pan and zoom.
 
 ```mermaid
-flowchart LR
-    subgraph ENV["Environment"]
-        W["Corridor<br/>width w(x), constriction"]
-    end
-    subgraph SUP["Supervisor (hysteresis)"]
-        M["Swept-window width<br/>ŵ = min w over team span + look-ahead<br/>(noisy)"]
-        H{"ŵ &lt; θ_dn → LINE<br/>ŵ &gt; θ_up → SPREAD"}
-    end
-    subgraph CTL["Formation controller"]
-        F["Mode offsets<br/>S: lateral spacing s<br/>L: along-corridor spacing d"]
-        C["Consensus law on path graph<br/>+ v_ref + centerline anchor k_c"]
-    end
-    subgraph RB["Robotarium layer"]
-        U["Single-integrator → unicycle<br/>(near-identity diffeo)"]
-        B["Barrier certificates<br/>safety radius 0.15 m"]
-    end
-    T["Team state<br/>x₁ … x₅"]
+flowchart TB
+    ENV["<b>CORRIDOR</b><br/>width w(x) with one narrow gap"]
+    SENSE["<b>1 · SENSE</b><br/>narrowest width ŵ over the team span + look-ahead<br/>(noisy measurement)"]
+    SUP{"<b>2 · SUPERVISOR</b><br/>hysteresis rule"}
+    SPREAD["<b>SPREAD mode</b><br/>side by side<br/>lateral spacing s"]
+    LINE["<b>LINE mode</b><br/>single file<br/>spacing d"]
+    CTRL["<b>3 · FORMATION CONTROLLER</b><br/>consensus on a path graph<br/>+ reference speed v_ref + centerline anchor k_c"]
+    SAFE["<b>4 · ROBOTARIUM LAYER</b><br/>single integrator to unicycle<br/>+ barrier certificates (0.15 m)"]
+    TEAM["<b>5 · TEAM OF 5 ROBOTS</b><br/>move along the corridor"]
 
-    W -- "noisy sense" --> M
-    M --> H
-    H -- "mode S / L" --> F
-    F --> C
-    C -- "u" --> U
-    U --> B
-    B -- "motion" --> T
-    T -- "positions" --> M
-    T -- "neighbors" --> C
+    ENV --> SENSE
+    SENSE --> SUP
+    SUP -- "ŵ &gt; θ_up" --> SPREAD
+    SUP -- "ŵ &lt; θ_dn" --> LINE
+    SPREAD --> CTRL
+    LINE --> CTRL
+    CTRL --> SAFE
+    SAFE --> TEAM
+    TEAM -. "new positions, repeat" .-> SENSE
+
+    classDef env fill:#1f2937,stroke:#9ca3af,color:#f9fafb
+    classDef sense fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+    classDef sup fill:#78350f,stroke:#fbbf24,color:#fffbeb
+    classDef spread fill:#14532d,stroke:#4ade80,color:#f0fdf4
+    classDef line fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef ctrl fill:#312e81,stroke:#818cf8,color:#eef2ff
+    classDef safe fill:#581c87,stroke:#c084fc,color:#faf5ff
+    classDef team fill:#134e4a,stroke:#2dd4bf,color:#f0fdfa
+    class ENV env
+    class SENSE sense
+    class SUP sup
+    class SPREAD spread
+    class LINE line
+    class CTRL ctrl
+    class SAFE safe
+    class TEAM team
 ```
+
+| Stage | Job |
+|---|---|
+| **1 Sense** | measure the corridor width ahead, covering the whole team, so line mode stays until the last robot clears the gap |
+| **2 Supervisor** | pick spread or line; two thresholds (θ_dn, θ_up) stop chattering |
+| **3 Controller** | drive each robot to its formation offset using only neighbor information |
+| **4 Robotarium layer** | convert to unicycle commands and keep robots from colliding |
+| **5 Team** | the robots move, and the loop restarts |
 
 ## The two modes
 
